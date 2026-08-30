@@ -96,6 +96,79 @@ RUN groupadd -g 1000 appuser \
   && mkdir -p /app/data/uploads /app/data/transcripts \
   && chown -R appuser:appuser /app
 
+########################
+# Bake WhisperX + PyAnnote Python environments at BUILD time.
+#
+# At runtime, WhisperXAdapter/PyAnnoteAdapter.PrepareEnvironment() blocks HTTP
+# startup on `uv sync --all-extras --dev --native-tls`, which is a multi-GB
+# download (torch/ctranslate2/nvidia wheels) that can hang indefinitely on
+# CPU-only nodes. Reproducing that exact setup here means CheckEnvironmentReady
+# (`uv run --native-tls --project <env> python -c "<import>"`) passes
+# immediately at container start and PrepareEnvironment is skipped entirely.
+# Mirrors internal/transcription/adapters/whisperx_adapter.go (cloneWhisperX,
+# updateWhisperXDependencies, uvSyncWhisperX) and pyannote_adapter.go
+# (setupPyAnnoteEnvironment) exactly.
+########################
+
+# WhisperX: clone pinned upstream, apply the same pyproject.toml patches the
+# adapter applies at runtime, then sync.
+RUN mkdir -p ${WHISPERX_ENV} \
+  && git clone https://github.com/m-bain/WhisperX.git ${WHISPERX_ENV}/WhisperX \
+  && sed -i 's/ctranslate2<4.5.0/ctranslate2==4.6.0/' ${WHISPERX_ENV}/WhisperX/pyproject.toml \
+  && sed -i 's|https://download.pytorch.org/whl/cu128|https://download.pytorch.org/whl/cu126|' ${WHISPERX_ENV}/WhisperX/pyproject.toml \
+  && grep -q 'yt-dlp' ${WHISPERX_ENV}/WhisperX/pyproject.toml \
+  || sed -i 's/"transformers>=4.48.0",/"transformers>=4.48.0",\n    "yt-dlp[default]",/' ${WHISPERX_ENV}/WhisperX/pyproject.toml
+
+RUN cd ${WHISPERX_ENV}/WhisperX \
+  && uv sync --all-extras --dev --native-tls \
+  && uv run --native-tls --project ${WHISPERX_ENV}/WhisperX python -c "import whisperx"
+
+# PyAnnote: same pyproject.toml the adapter writes at runtime, then sync.
+RUN mkdir -p ${WHISPERX_ENV}/pyannote \
+  && cat > ${WHISPERX_ENV}/pyannote/pyproject.toml <<'PYPROJECT_EOF'
+[project]
+name = "pyannote-diarization"
+version = "0.1.0"
+description = "Audio diarization using PyAnnote"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.5.0",
+    "torchaudio>=2.5.0",
+    "huggingface-hub>=0.28.1",
+    "pyannote.audio==4.0.2"
+]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", marker = "sys_platform == 'darwin'" },
+    { index = "pytorch-cpu", marker = "platform_machine != 'x86_64' and sys_platform != 'darwin'" },
+    { index = "pytorch", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+]
+torchaudio = [
+    { index = "pytorch-cpu", marker = "sys_platform == 'darwin'" },
+    { index = "pytorch-cpu", marker = "platform_machine != 'x86_64' and sys_platform != 'darwin'" },
+    { index = "pytorch", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+PYPROJECT_EOF
+
+RUN cd ${WHISPERX_ENV}/pyannote \
+  && uv sync --native-tls \
+  && uv run --native-tls --project ${WHISPERX_ENV}/pyannote python -c "from pyannote.audio import Pipeline"
+
+# Env is baked as root; hand ownership to appuser (runtime entrypoint only
+# re-chowns /app/whisperx-env when it starts as root, so this must be right).
+RUN chown -R appuser:appuser ${WHISPERX_ENV}
+
 # Copy binary and entrypoint script
 COPY --from=go-builder /out/scriberr /app/scriberr
 COPY --from=go-builder /out/bin/cli /app/bin/cli
