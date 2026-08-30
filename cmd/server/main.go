@@ -227,21 +227,35 @@ func registerAdapters(cfg *config.Config) {
 	// Dedicated environment path for PyAnnote (to avoid dependency conflicts)
 	pyannoteEnvPath := filepath.Join(cfg.WhisperXEnv, "pyannote")
 
-	// Register transcription adapters
-	registry.RegisterTranscriptionAdapter("whisperx",
-		adapters.NewWhisperXAdapter(cfg.WhisperXEnv))
-	registry.RegisterTranscriptionAdapter("parakeet",
-		adapters.NewParakeetAdapter(nvidiaEnvPath))
-	registry.RegisterTranscriptionAdapter("canary",
-		adapters.NewCanaryAdapter(nvidiaEnvPath)) // Shares with Parakeet
-	registry.RegisterTranscriptionAdapter("openai_whisper",
-		adapters.NewOpenAIAdapter(cfg.OpenAIAPIKey))
+	// Register transcription adapters (gated by env-configurable flags so a
+	// deployment can choose which engines get prepared at boot and offered
+	// in the UI, e.g. disabling the GPU-only NVIDIA engines on a no-GPU host)
+	if cfg.EnableWhisperX {
+		registry.RegisterTranscriptionAdapter("whisperx",
+			adapters.NewWhisperXAdapter(cfg.WhisperXEnv))
+	}
+	if cfg.EnableParakeet {
+		registry.RegisterTranscriptionAdapter("parakeet",
+			adapters.NewParakeetAdapter(nvidiaEnvPath))
+	}
+	if cfg.EnableCanary {
+		registry.RegisterTranscriptionAdapter("canary",
+			adapters.NewCanaryAdapter(nvidiaEnvPath)) // Shares with Parakeet
+	}
+	if cfg.EnableOpenAI {
+		registry.RegisterTranscriptionAdapter("openai_whisper",
+			adapters.NewOpenAIAdapter(cfg.OpenAIAPIKey))
+	}
 
 	// Register diarization adapters
-	registry.RegisterDiarizationAdapter("pyannote",
-		adapters.NewPyAnnoteAdapter(pyannoteEnvPath)) // Dedicated environment
-	registry.RegisterDiarizationAdapter("sortformer",
-		adapters.NewSortformerAdapter(nvidiaEnvPath)) // Shares with Parakeet
+	if cfg.EnablePyAnnote {
+		registry.RegisterDiarizationAdapter("pyannote",
+			adapters.NewPyAnnoteAdapter(pyannoteEnvPath)) // Dedicated environment
+	}
+	if cfg.EnableSortformer {
+		registry.RegisterDiarizationAdapter("sortformer",
+			adapters.NewSortformerAdapter(nvidiaEnvPath)) // Shares with Parakeet
+	}
 
 	logger.Info("Adapter registration complete")
 }

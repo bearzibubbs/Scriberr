@@ -37,6 +37,15 @@ type Config struct {
 	SecureCookies  bool // Explicit control over Secure flag (for HTTPS deployments)
 	// OpenAI configuration
 	OpenAIAPIKey string
+
+	// Engine enablement (gates which transcription/diarization adapters get
+	// registered, and therefore prepared at boot and offered in the UI)
+	EnableWhisperX   bool
+	EnableOpenAI     bool
+	EnablePyAnnote   bool
+	EnableParakeet   bool
+	EnableCanary     bool
+	EnableSortformer bool
 }
 
 // Load loads configuration from environment variables and .env file
@@ -64,6 +73,13 @@ func Load() *Config {
 		WhisperXEnv:    getEnv("WHISPERX_ENV", "data/whisperx-env"),
 		SecureCookies:  getEnv("SECURE_COOKIES", defaultSecure) == "true",
 		OpenAIAPIKey:   getEnv("OPENAI_API_KEY", ""),
+
+		EnableWhisperX:   getEnvBool("SCRIBERR_ENABLE_WHISPERX", true),
+		EnableOpenAI:     getEnvBool("SCRIBERR_ENABLE_OPENAI", true),
+		EnablePyAnnote:   getEnvBool("SCRIBERR_ENABLE_PYANNOTE", true),
+		EnableParakeet:   getEnvBool("SCRIBERR_ENABLE_PARAKEET", false),
+		EnableCanary:     getEnvBool("SCRIBERR_ENABLE_CANARY", false),
+		EnableSortformer: getEnvBool("SCRIBERR_ENABLE_SORTFORMER", false),
 	}
 }
 
@@ -78,6 +94,15 @@ func getEnv(key, defaultValue string) string {
 		return value
 	}
 	return defaultValue
+}
+
+// getEnvBool gets a boolean environment variable with a default value
+func getEnvBool(key string, defaultValue bool) bool {
+	value := os.Getenv(key)
+	if value == "" {
+		return defaultValue
+	}
+	return strings.ToLower(value) == "true"
 }
 
 // getJWTSecret gets JWT secret from env or generates a secure random one
