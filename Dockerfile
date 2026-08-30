@@ -111,11 +111,15 @@ RUN groupadd -g 1000 appuser \
 ########################
 
 # WhisperX: clone pinned upstream, apply the same pyproject.toml patches the
-# adapter applies at runtime, then sync.
+# adapter applies at runtime, then sync. This cluster has no GPU, so the
+# "pytorch" index is repointed at PyTorch's CPU wheel host instead of a CUDA
+# host — that alone keeps every marker branch (torch/torchaudio/triton) on
+# CPU-only wheels and drops the ~2.5GB of nvidia-cuda/cudnn/cublas deps that
+# only ship with the CUDA-tagged torch wheel.
 RUN mkdir -p ${WHISPERX_ENV} \
   && git clone https://github.com/m-bain/WhisperX.git ${WHISPERX_ENV}/WhisperX \
   && sed -i 's/ctranslate2<4.5.0/ctranslate2==4.6.0/' ${WHISPERX_ENV}/WhisperX/pyproject.toml \
-  && sed -i 's|https://download.pytorch.org/whl/cu128|https://download.pytorch.org/whl/cu126|' ${WHISPERX_ENV}/WhisperX/pyproject.toml \
+  && sed -i 's|https://download.pytorch.org/whl/cu128|https://download.pytorch.org/whl/cpu|' ${WHISPERX_ENV}/WhisperX/pyproject.toml \
   && grep -q 'yt-dlp' ${WHISPERX_ENV}/WhisperX/pyproject.toml \
   || sed -i 's/"transformers>=4.48.0",/"transformers>=4.48.0",\n    "yt-dlp[default]",/' ${WHISPERX_ENV}/WhisperX/pyproject.toml
 
@@ -124,6 +128,8 @@ RUN cd ${WHISPERX_ENV}/WhisperX \
   && uv run --native-tls --project ${WHISPERX_ENV}/WhisperX python -c "import whisperx"
 
 # PyAnnote: same pyproject.toml the adapter writes at runtime, then sync.
+# "pytorch" index repointed at the CPU wheel host for the same no-GPU reason
+# as the WhisperX bake above.
 RUN mkdir -p ${WHISPERX_ENV}/pyannote \
   && cat > ${WHISPERX_ENV}/pyannote/pyproject.toml <<'PYPROJECT_EOF'
 [project]
@@ -152,7 +158,7 @@ torchaudio = [
 
 [[tool.uv.index]]
 name = "pytorch"
-url = "https://download.pytorch.org/whl/cu126"
+url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [[tool.uv.index]]
