@@ -57,6 +57,7 @@ ENV PYTHONUNBUFFERED=1 \
   DATABASE_PATH=/app/data/scriberr.db \
   UPLOAD_DIR=/app/data/uploads \
   WHISPERX_ENV=/app/whisperx-env \
+  UV_PYTHON_INSTALL_DIR=/app/whisperx-env/uv-python \
   APP_ENV=production \
   PUID=1000 \
   PGID=1000
