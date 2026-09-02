@@ -43,6 +43,15 @@ func GetPyTorchWheelURL() string {
 	return fmt.Sprintf("https://download.pytorch.org/whl/%s", GetPyTorchCUDAVersion())
 }
 
+// IsCPUOnly reports whether WhisperX should install CPU-only PyTorch wheels
+// instead of a CUDA build. Set PYTORCH_CUDA_VERSION=cpu on hosts with no GPU
+// to skip multi-GB CUDA wheel downloads and, more importantly, to keep
+// torch/torchaudio/torchvision resolving from the same wheel index so their
+// compiled ops stay ABI-compatible (see updateWhisperXDependencies).
+func IsCPUOnly() bool {
+	return os.Getenv("PYTORCH_CUDA_VERSION") == "cpu"
+}
+
 // CheckEnvironmentReady checks if a UV environment is ready with caching and singleflight
 func CheckEnvironmentReady(envPath, importStatement string) bool {
 	cacheKey := fmt.Sprintf("%s:%s", envPath, importStatement)
