@@ -363,10 +363,43 @@ func (w *WhisperXAdapter) updateWhisperXDependencies(whisperxPath string) error 
     "yt-dlp[default]",`)
 	}
 
-	// Set PyTorch CUDA version based on environment configuration
-	// The repo already has the correct [tool.uv.sources] configuration, we just need to update the CUDA version
-	// This allows using cu126 for legacy GPUs (GTX 10-series through RTX 40-series) or cu128 for Blackwell (RTX 50-series)
-	content = strings.ReplaceAll(content, "https://download.pytorch.org/whl/cu128", GetPyTorchWheelURL())
+	// Upstream's [tool.uv.sources] pins torch and torchaudio to an explicit
+	// PyTorch wheel index (CUDA on x86_64 Linux, CPU everywhere else) but
+	// never pins torchvision at all -- it silently falls back to plain PyPI.
+	// Pairing a PyTorch-index torch/torchaudio build with a PyPI torchvision
+	// build compiled against a different libtorch is exactly what produces
+	// `RuntimeError: operator torchvision::nms does not exist` at runtime
+	// (the ABI mismatch doesn't surface until the op is actually called
+	// during alignment, so the `import whisperx` readiness check doesn't
+	// catch it and a broken venv looks "ready" forever). Always pin
+	// torchvision to the same index as torch/torchaudio so the three stay
+	// ABI-compatible.
+	const torchSources = `torch = [
+  { index = "pytorch-cpu", marker = "sys_platform == 'darwin'" },
+  { index = "pytorch-cpu", marker = "platform_machine != 'x86_64' and platform_machine != 'AMD64' and sys_platform != 'darwin'" },
+  { index = "pytorch", marker = "(platform_machine == 'x86_64' or platform_machine == 'AMD64') and sys_platform != 'darwin'" },
+]`
+	const torchaudioSources = `torchaudio = [
+  { index = "pytorch-cpu", marker = "sys_platform == 'darwin'" },
+  { index = "pytorch-cpu", marker = "platform_machine != 'x86_64' and platform_machine != 'AMD64' and sys_platform != 'darwin'" },
+  { index = "pytorch", marker = "(platform_machine == 'x86_64' or platform_machine == 'AMD64') and sys_platform != 'darwin'" },
+]`
+
+	if IsCPUOnly() {
+		// No GPU on this host: force torch, torchaudio AND torchvision onto
+		// the explicit CPU-only index unconditionally, regardless of platform.
+		content = strings.ReplaceAll(content, torchSources, `torch = [{ index = "pytorch-cpu" }]`)
+		content = strings.ReplaceAll(content, torchaudioSources, `torchaudio = [{ index = "pytorch-cpu" }]
+torchvision = [{ index = "pytorch-cpu" }]`)
+	} else {
+		// Set PyTorch CUDA version based on environment configuration.
+		// This allows using cu126 for legacy GPUs (GTX 10-series through RTX 40-series)
+		// or cu128 for Blackwell (RTX 50-series).
+		content = strings.ReplaceAll(content, "https://download.pytorch.org/whl/cu128", GetPyTorchWheelURL())
+		// Mirror torch's own (unmodified) marker-based index selection for torchvision.
+		torchvisionSources := strings.Replace(torchSources, "torch = [", "torchvision = [", 1)
+		content = strings.ReplaceAll(content, torchaudioSources, torchaudioSources+"\n"+torchvisionSources)
+	}
 
 	if err := os.WriteFile(pyprojectPath, []byte(content), 0644); err != nil {
 		return fmt.Errorf("failed to write pyproject.toml: %w", err)
