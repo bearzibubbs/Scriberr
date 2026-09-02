@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -228,23 +229,45 @@ func registerAdapters(cfg *config.Config) {
 	// Dedicated environment path for Voxtral (Mistral AI model)
 	voxtralEnvPath := filepath.Join(cfg.WhisperXEnv, "voxtral")
 
-	// Register transcription adapters
+	// engineEnabled reports whether an optional engine should be registered.
+	// Registering an adapter triggers its environment setup (multi-GB model
+	// downloads) at boot via InitializeModels, which blocks the HTTP server.
+	// The heavy NeMo/Voxtral engines are opt-in so a WhisperX-only deployment
+	// does not download models it will never use (and re-download them on every
+	// restart, since the env lives on the ephemeral image layer). Default off.
+	engineEnabled := func(name string) bool {
+		v := strings.ToLower(strings.TrimSpace(os.Getenv("SCRIBERR_ENABLE_" + name)))
+		return v == "true" || v == "1" || v == "yes"
+	}
+
+	// Register transcription adapters. WhisperX + OpenAI are always available
+	// (WhisperX is the default; OpenAI is a lightweight API client with no
+	// local model download).
 	registry.RegisterTranscriptionAdapter("whisperx",
 		adapters.NewWhisperXAdapter(cfg.WhisperXEnv))
-	registry.RegisterTranscriptionAdapter("parakeet",
-		adapters.NewParakeetAdapter(nvidiaEnvPath))
-	registry.RegisterTranscriptionAdapter("canary",
-		adapters.NewCanaryAdapter(nvidiaEnvPath)) // Shares with Parakeet
-	registry.RegisterTranscriptionAdapter("voxtral",
-		adapters.NewVoxtralAdapter(voxtralEnvPath))
 	registry.RegisterTranscriptionAdapter("openai_whisper",
 		adapters.NewOpenAIAdapter(cfg.OpenAIAPIKey))
+	if engineEnabled("PARAKEET") {
+		registry.RegisterTranscriptionAdapter("parakeet",
+			adapters.NewParakeetAdapter(nvidiaEnvPath))
+	}
+	if engineEnabled("CANARY") {
+		registry.RegisterTranscriptionAdapter("canary",
+			adapters.NewCanaryAdapter(nvidiaEnvPath)) // Shares with Parakeet
+	}
+	if engineEnabled("VOXTRAL") {
+		registry.RegisterTranscriptionAdapter("voxtral",
+			adapters.NewVoxtralAdapter(voxtralEnvPath))
+	}
 
-	// Register diarization adapters
+	// Register diarization adapters. PyAnnote is the default and always
+	// available; Sortformer (NeMo) is opt-in.
 	registry.RegisterDiarizationAdapter("pyannote",
 		adapters.NewPyAnnoteAdapter(pyannoteEnvPath)) // Dedicated environment
-	registry.RegisterDiarizationAdapter("sortformer",
-		adapters.NewSortformerAdapter(nvidiaEnvPath)) // Shares with Parakeet
+	if engineEnabled("SORTFORMER") {
+		registry.RegisterDiarizationAdapter("sortformer",
+			adapters.NewSortformerAdapter(nvidiaEnvPath)) // Shares with Parakeet
+	}
 
 	logger.Info("Adapter registration complete")
 }
