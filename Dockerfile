@@ -124,6 +124,46 @@ RUN mkdir -p ${WHISPERX_ENV} \
   && grep -q 'yt-dlp' ${WHISPERX_ENV}/WhisperX/pyproject.toml \
   || sed -i 's/"transformers>=4.48.0",/"transformers>=4.48.0",\n    "yt-dlp[default]",/' ${WHISPERX_ENV}/WhisperX/pyproject.toml
 
+# The comment above is wrong about "that alone": repointing the "pytorch"
+# index only fixes torch/torchaudio/triton, which upstream's own
+# [tool.uv.sources] maps to that index. torchvision is NOT listed there at
+# all, so it silently resolved from plain PyPI -- a build compiled against a
+# different libtorch than the CPU-wheel torch/torchaudio above. That ABI
+# mismatch is exactly `RuntimeError: operator torchvision::nms does not
+# exist` / `Could not import module 'Wav2Vec2ForCTC'` at transcription time,
+# and it doesn't fail the `import whisperx` sanity check below (which never
+# calls the op), so a broken bake looks permanently fine at build time.
+# Pin torchvision to the same (CPU) index as torchaudio.
+RUN python3 - <<'PYEOF'
+import sys
+
+path = "/app/whisperx-env/WhisperX/pyproject.toml"
+with open(path) as f:
+    content = f.read()
+
+old = '''torchaudio = [
+  { index = "pytorch-cpu", marker = "sys_platform == 'darwin'" },
+  { index = "pytorch-cpu", marker = "platform_machine != 'x86_64' and platform_machine != 'AMD64' and sys_platform != 'darwin'" },
+  { index = "pytorch", marker = "(platform_machine == 'x86_64' or platform_machine == 'AMD64') and sys_platform != 'darwin'" },
+]'''
+
+new = old + '''
+torchvision = [
+  { index = "pytorch-cpu", marker = "sys_platform == 'darwin'" },
+  { index = "pytorch-cpu", marker = "platform_machine != 'x86_64' and platform_machine != 'AMD64' and sys_platform != 'darwin'" },
+  { index = "pytorch", marker = "(platform_machine == 'x86_64' or platform_machine == 'AMD64') and sys_platform != 'darwin'" },
+]'''
+
+if old not in content:
+    sys.exit(
+        "torchaudio [tool.uv.sources] block not found verbatim -- "
+        "upstream WhisperX pyproject.toml format changed, update this patch"
+    )
+
+with open(path, "w") as f:
+    f.write(content.replace(old, new))
+PYEOF
+
 RUN cd ${WHISPERX_ENV}/WhisperX \
   && uv sync --all-extras --dev --native-tls \
   && uv run --native-tls --project ${WHISPERX_ENV}/WhisperX python -c "import whisperx"
