@@ -4,7 +4,7 @@
 ########################
 # UI build stage
 ########################
-FROM node:20-alpine AS ui-builder
+FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS ui-builder
 WORKDIR /web
 
 # Install deps and build web/frontend
@@ -20,7 +20,7 @@ RUN cd frontend \
 ########################
 # Go build stage
 ########################
-FROM golang:1.24-bookworm AS go-builder
+FROM golang:1.26-trixie@sha256:b2c8c53becd3d01a624909c470eb30447fd04bbdd6785b24dfc6ec9842f73045 AS go-builder
 WORKDIR /src
 
 # Pre-cache modules
@@ -45,11 +45,19 @@ RUN mkdir -p /out/bin/cli \
   && GOOS=darwin GOARCH=arm64 go build -o /out/bin/cli/scriberr-darwin-arm64 ./cmd/scriberr-cli \
   && GOOS=windows GOARCH=amd64 go build -o /out/bin/cli/scriberr-windows-amd64.exe ./cmd/scriberr-cli
 
+# Build gosu from the pinned 1.20 source tag (29b939aa) on this Go toolchain,
+# with a current golang.org/x/sys, instead of the Debian-packaged binary.
+RUN git clone --depth 1 --branch 1.20 https://github.com/tianon/gosu /gosu \
+  && cd /gosu \
+  && test "$(git rev-parse HEAD)" = "29b939aa5bd4dc588af765b8248f6e39150d2565" \
+  && go get golang.org/x/sys@v0.51.0 \
+  && CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o /out/gosu .
+
 
 ########################
 # Runtime stage
 ########################
-FROM python:3.11-slim AS runtime
+FROM python:3.11-slim-trixie@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
   HOST=0.0.0.0 \
@@ -63,11 +71,11 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# System deps: curl for uv install, ca-certs, ffmpeg for yt-dlp, git for git+ installs, gosu for user switching
+# System deps: curl for uv install, ca-certs, ffmpeg for yt-dlp, git for git+ installs
 # Build tools: gcc, g++, make for compiling Python C extensions (needed for NeMo dependencies like texterrors)
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-  curl ca-certificates ffmpeg git gosu \
+  curl ca-certificates ffmpeg git \
   build-essential gcc g++ make python3-dev unzip\
   && rm -rf /var/lib/apt/lists/*
 
@@ -99,6 +107,7 @@ RUN groupadd -g 1000 appuser \
 # Copy binary and entrypoint script
 COPY --from=go-builder /out/scriberr /app/scriberr
 COPY --from=go-builder /out/bin/cli /app/bin/cli
+COPY --from=go-builder /out/gosu /usr/local/bin/gosu
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # Make entrypoint script executable and set up basic permissions
